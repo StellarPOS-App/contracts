@@ -230,7 +230,7 @@ impl Treasury {
             approvals,
             status: ProposalStatus::Open,
             created_at: now,
-            expires_at: now + PROPOSAL_TTL_SECS,
+            expires_at: now.saturating_add(PROPOSAL_TTL_SECS),
         };
         Self::save(&env, &proposal);
         env.storage().instance().set(&DataKey::ProposalCount, &id);

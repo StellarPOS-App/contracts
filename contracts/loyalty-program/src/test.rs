@@ -396,3 +396,56 @@ fn processor_written_by_the_old_version_is_still_honored() {
     s.client.remove_processor(&legacy);
     assert_eq!(s.client.processors(), soroban_sdk::vec![&s.env, new]);
 }
+
+// ── Issue #325: high-volume / multi-tx / multi-merchant stress tests ─────────
+
+#[test]
+fn stress_high_volume_spending_handles_extreme_amounts_without_panic() {
+    let s = setup();
+
+    // Extreme i128::MAX / 2 must return a typed Overflow instead of trapping.
+    assert_eq!(
+        s.client
+            .try_accrue(&s.merchant, &s.merchant, &s.customer, &(i128::MAX / 2)),
+        Err(Ok(LoyaltyError::Overflow))
+    );
+
+    // Multi-million spend cleanly accrues millions of points and reaches Platinum.
+    let earned = s
+        .client
+        .accrue(&s.merchant, &s.merchant, &s.customer, &(1_000_000 * UNIT));
+    assert_eq!(earned, 10_000_000);
+    let view = s.client.get_account(&s.merchant, &s.customer);
+    assert_eq!(view.points, 10_000_000);
+    assert_eq!(view.tier, Tier::Platinum);
+}
+
+#[test]
+fn stress_over_hundred_accrual_transactions() {
+    let s = setup();
+    let mut total_earned: u64 = 0;
+    for _ in 0..105 {
+        total_earned += s.client.accrue(&s.merchant, &s.merchant, &s.customer, &UNIT);
+    }
+    let view = s.client.get_account(&s.merchant, &s.customer);
+    assert_eq!(view.points, total_earned);
+    assert_eq!(view.lifetime, total_earned);
+    assert!(total_earned >= 1_050);
+}
+
+#[test]
+fn stress_fifty_plus_merchants_per_customer() {
+    let s = setup();
+    let mut last_merchant = s.merchant.clone();
+    for _ in 0..55 {
+        let m = Address::generate(&s.env);
+        s.client.enroll(&m, &10, &7);
+        let pts = s.client.accrue(&m, &m, &s.customer, &(2 * UNIT));
+        assert_eq!(pts, 20);
+        assert_eq!(s.client.get_account(&m, &s.customer).points, 20);
+        last_merchant = m;
+    }
+    // Original merchant remains isolated.
+    assert_eq!(s.client.get_account(&s.merchant, &s.customer).points, 0);
+    assert_eq!(s.client.get_account(&last_merchant, &s.customer).points, 20);
+}

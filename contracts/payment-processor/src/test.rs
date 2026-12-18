@@ -106,6 +106,34 @@ fn zero_fee_skips_treasury_transfer() {
 }
 
 #[test]
+fn zero_fee_full_payment_flow_transfers_exact_amount() {
+    let s = setup(0);
+    let amount = 42 * UNIT + 123_456;
+    assert_eq!(s.pp.quote(&amount), (0, amount));
+
+    let id = s.pp.pay(
+        &s.payer,
+        &s.merchant,
+        &s.asset,
+        &amount,
+        &order(&s.env, "ZERO-FEE-1"),
+    );
+
+    assert_eq!(s.token.balance(&s.settlement), amount);
+    assert_eq!(s.token.balance(&s.treasury), 0);
+    assert_eq!(s.token.balance(&s.pp.address), 0);
+
+    let record = s.pp.get_payment(&id);
+    assert_eq!(record.amount, amount);
+    assert_eq!(record.fee, 0);
+    assert_eq!(record.status, PaymentStatus::Completed);
+    assert_eq!(
+        s.pp.payment_for_order(&s.merchant, &order(&s.env, "ZERO-FEE-1")).id,
+        id
+    );
+}
+
+#[test]
 fn duplicate_order_ref_is_rejected() {
     let s = setup(100);
     s.pp.pay(

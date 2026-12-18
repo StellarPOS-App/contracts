@@ -280,3 +280,66 @@ fn vault_limits_and_validation() {
         Err(Ok(TreasuryError::TooManyVaults))
     );
 }
+
+#[test]
+fn withdrawal_exceeding_balance_fails() {
+    let w = world();
+    pass(&w, Action::ApproveVault(w.vault.clone())).unwrap();
+    pass(&w, Action::VaultDeposit(w.vault.clone(), w.asset.clone(), 200)).unwrap();
+
+    // Direct treasury withdrawal exceeding remaining treasury balance fails.
+    assert_eq!(
+        pass(&w, Action::Withdraw(w.asset.clone(), w.a.clone(), 5_000)),
+        Err(Ok(TreasuryError::InsufficientBalance))
+    );
+    // Vault redemption exceeding shares held fails.
+    assert!(pass(&w, Action::VaultWithdraw(w.vault.clone(), 500)).is_err());
+    assert_eq!(w.t.vault_shares(&w.vault), 200);
+}
+
+#[test]
+fn unauthorized_withdrawal_fails() {
+    let w = world();
+    pass(&w, Action::ApproveVault(w.vault.clone())).unwrap();
+    pass(&w, Action::VaultDeposit(w.vault.clone(), w.asset.clone(), 200)).unwrap();
+
+    let outsider = Address::generate(&w.env);
+    assert_eq!(
+        w.t.try_propose(
+            &outsider,
+            &Action::VaultWithdraw(w.vault.clone(), 100),
+            &String::from_str(&w.env, "unauth")
+        ),
+        Err(Ok(TreasuryError::NotSigner))
+    );
+    // Insufficient approvals cannot execute withdrawal.
+    let pid = w
+        .t
+        .propose(&w.a, &Action::VaultWithdraw(w.vault.clone(), 100), &String::from_str(&w.env, "one-sig"));
+    assert_eq!(
+        w.t.try_execute(&pid),
+        Err(Ok(TreasuryError::NotEnoughApprovals))
+    );
+}
+
+#[test]
+fn withdrawal_below_minimum_fails() {
+    let w = world();
+    pass(&w, Action::ApproveVault(w.vault.clone())).unwrap();
+    assert_eq!(
+        w.t.try_propose(
+            &w.a,
+            &Action::VaultWithdraw(w.vault.clone(), 0),
+            &String::from_str(&w.env, "zero-vault")
+        ),
+        Err(Ok(TreasuryError::InvalidAmount))
+    );
+    assert_eq!(
+        w.t.try_propose(
+            &w.a,
+            &Action::Withdraw(w.asset.clone(), w.a.clone(), -1),
+            &String::from_str(&w.env, "neg-withdraw")
+        ),
+        Err(Ok(TreasuryError::InvalidAmount))
+    );
+}

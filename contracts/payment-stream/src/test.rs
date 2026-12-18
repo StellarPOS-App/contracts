@@ -378,3 +378,38 @@ fn streamed_never_overflows_silently() {
     );
     assert_eq!(PaymentStream::streamed(&stream, 100), Ok(i128::MAX));
 }
+
+#[test]
+fn stream_lifecycle_emits_ordered_events_across_create_withdraw_and_cancel() {
+    use soroban_sdk::testutils::Events as _;
+
+    let s = setup();
+    let before = s.env.events().all().events().len();
+
+    // 1. Stream creation emits StreamCreated
+    let id1 = open(&s);
+    let after_create = s.env.events().all().events().len();
+    assert!(after_create > before, "create must emit StreamCreated event");
+
+    // 2. Partial claim emits StreamWithdrawn; completion emits another StreamWithdrawn
+    at(&s, T0 + MIN_DURATION + 600);
+    assert_eq!(s.c.withdraw(&id1), 600);
+    let after_claim1 = s.env.events().all().events().len();
+    assert!(after_claim1 > after_create, "withdraw must emit StreamWithdrawn event");
+
+    at(&s, T0 + MIN_DURATION + HOUR);
+    assert_eq!(s.c.withdraw(&id1), 3_000);
+    assert_eq!(s.c.get_stream(&id1).status, StreamStatus::Settled);
+    let after_settled = s.env.events().all().events().len();
+    assert!(after_settled > after_claim1, "completing withdraw must emit StreamWithdrawn event");
+
+    // 3. Cancel emits StreamCancelled after StreamCreated
+    let start2 = T0 + MIN_DURATION + HOUR + 10;
+    let id2 = s.c.create(&s.payer, &s.recipient, &s.asset, &3_600, &start2, &(start2 + HOUR));
+    let before_cancel = s.env.events().all().events().len();
+    at(&s, start2 + 900);
+    s.c.cancel(&s.payer, &id2);
+    let after_cancel = s.env.events().all().events().len();
+    assert!(after_cancel > before_cancel, "cancel must emit StreamCancelled event");
+    assert_eq!(s.c.get_stream(&id2).status, StreamStatus::Cancelled);
+}

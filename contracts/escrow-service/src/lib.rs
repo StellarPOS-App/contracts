@@ -133,6 +133,7 @@ pub enum EscrowError {
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum EscrowStatus {
     Funded,
+    PartiallyReleased,
     Disputed,
     Released,
     Refunded,
@@ -522,10 +523,17 @@ impl EscrowService {
         let status = if amount == escrow.remaining() {
             EscrowStatus::Released
         } else {
-            EscrowStatus::Funded
+            EscrowStatus::PartiallyReleased
         };
         Self::payout(&env, &mut escrow, amount, 0, status);
         Ok(escrow.remaining())
+    }
+
+    /// Alias for [`Self::release_partial`]: releases `amount` of a funded or
+    /// partially released escrow, transitioning it to `PartiallyReleased` until
+    /// the remaining balance reaches zero.
+    pub fn partial_release(env: Env, id: u64, amount: i128) -> Result<i128, EscrowError> {
+        Self::release_partial(env, id, amount)
     }
 
     /// Seller claims the remainder once `release_at` has passed without a
@@ -640,7 +648,10 @@ impl EscrowService {
         let mut cancelled = 0;
         for id in ids.iter() {
             if let Ok(mut escrow) = Self::load(&env, id) {
-                if matches!(escrow.status, EscrowStatus::Funded | EscrowStatus::Disputed) {
+                if matches!(
+                    escrow.status,
+                    EscrowStatus::Funded | EscrowStatus::PartiallyReleased | EscrowStatus::Disputed
+                ) {
                     let amount = escrow.remaining();
                     Self::payout(&env, &mut escrow, 0, amount, EscrowStatus::Refunded);
                     cancelled += 1;
@@ -1035,7 +1046,7 @@ impl EscrowService {
         escrow.refunded += to_buyer;
         escrow.status = status;
         Self::save(env, escrow);
-        if status != EscrowStatus::Funded {
+        if !matches!(status, EscrowStatus::Funded | EscrowStatus::PartiallyReleased) {
             env.storage()
                 .persistent()
                 .remove(&DataKey::LockUntil(escrow.id));
@@ -1060,7 +1071,10 @@ impl EscrowService {
 
     fn funded(env: &Env, id: u64) -> Result<Escrow, EscrowError> {
         let escrow = Self::load(env, id)?;
-        if escrow.status != EscrowStatus::Funded {
+        if !matches!(
+            escrow.status,
+            EscrowStatus::Funded | EscrowStatus::PartiallyReleased
+        ) {
             return Err(EscrowError::InvalidStatus);
         }
         Ok(escrow)

@@ -87,10 +87,12 @@ use shared::{
 };
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    symbol_short, token, Address, BytesN, Env, IntoVal, Map, String, Symbol, Vec,
+    symbol_short, token, Address, Bytes, BytesN, Env, IntoVal, Map, String, Symbol, Vec,
 };
 
 pub const MAX_ORDER_REF_LEN: u32 = 64;
+/// Maximum Stellar memo length in bytes (matches XDR memo text/hash limit).
+pub const MAX_MEMO_LEN: u32 = 28;
 /// Most payments in one pay_batch call, to stay well inside resource limits.
 pub const MAX_BATCH: u32 = 20;
 /// Most royalty recipients on one payment.
@@ -177,6 +179,8 @@ pub enum PaymentError {
     Unauthorized = 25,
     /// A payment was submitted with a zero amount.
     ZeroAmount = 26,
+    /// Payment memo exceeded `MAX_MEMO_LEN` (28 bytes).
+    InvalidMemo = 27,
 }
 
 #[contracttype]
@@ -200,6 +204,7 @@ pub struct Payment {
     pub fee: i128,
     pub refunded: i128,
     pub order_ref: String,
+    pub memo: Option<Bytes>,
     pub loyalty_points: u64,
     pub status: PaymentStatus,
     pub created_at: u64,
@@ -333,6 +338,7 @@ pub enum DataKey {
     Payment(u64),
     PaymentMetadata(u64),
     Order(Address, String),
+    MemoPayments(Bytes),
     Loyalty,
     Governance,
     ProposalCount,
@@ -364,6 +370,7 @@ pub struct PaymentSettled {
     pub amount: i128,
     pub fee: i128,
     pub order_ref: String,
+    pub memo: Option<Bytes>,
     pub version: u32,
 }
 
@@ -645,6 +652,49 @@ impl PaymentProcessor {
             order_ref,
             category,
             &Vec::new(&env),
+            None,
+        )
+    }
+
+    /// Settles a sale carrying an optional payment memo (up to 28 bytes) for
+    /// receipt matching.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pay_with_memo(
+        env: Env,
+        payer: Address,
+        merchant: Address,
+        asset: Address,
+        amount: i128,
+        order_ref: String,
+        memo: Option<Bytes>,
+    ) -> Result<u64, PaymentError> {
+        if amount <= 0 {
+            return Err(PaymentError::ZeroAmount);
+        }
+        if let Some(ref m) = memo {
+            if m.len() > MAX_MEMO_LEN {
+                return Err(PaymentError::InvalidMemo);
+            }
+        }
+        let config = Self::config(&env)?;
+        if config.paused {
+            return Err(PaymentError::Paused);
+        }
+        payer.require_auth();
+        Self::consume_rate_limit(&env, &config, &payer)?;
+        let settlement = Self::settlement_for(&env, &config, &merchant, &asset)?;
+        Self::settle(
+            &env,
+            &config,
+            &payer,
+            merchant,
+            settlement,
+            &asset,
+            amount,
+            order_ref,
+            String::from_str(&env, "payment"),
+            &Vec::new(&env),
+            memo,
         )
     }
 
@@ -700,6 +750,7 @@ impl PaymentProcessor {
             order_ref,
             String::from_str(&env, ""),
             &Vec::new(&env),
+            None,
         )?;
         delegation.spent = delegation
             .spent
@@ -742,6 +793,7 @@ impl PaymentProcessor {
             order_ref,
             String::from_str(&env, ""),
             &royalties,
+            None,
         )?;
         Ok(payment_id)
     }
@@ -784,6 +836,7 @@ impl PaymentProcessor {
                     line.order_ref,
                     line.category,
                     &Vec::new(&env),
+                    None,
                 )?);
             }
             Ok(ids)
@@ -1547,6 +1600,14 @@ impl PaymentProcessor {
         Self::load(&env, payment_id)
     }
 
+    /// Returns all payment IDs recorded with the given `memo`.
+    pub fn payments_by_memo(env: Env, memo: Bytes) -> Vec<u64> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::MemoPayments(memo))
+            .unwrap_or_else(|| Vec::new(&env))
+    }
+
     /// Looks up a payment by the POS order reference. The backend uses this
     /// to confirm an order was paid on-chain.
     pub fn payment_for_order(
@@ -1766,11 +1827,17 @@ impl PaymentProcessor {
         order_ref: String,
         category: String,
         royalties: &Vec<RoyaltyShare>,
+        memo: Option<Bytes>,
     ) -> Result<u64, PaymentError> {
         if amount <= 0 { return Err(PaymentError::InvalidAmount); }
         // Issue #60: Enforce maximum payment amount to prevent overflow in fee calculations
         if amount > config.max_payment_amount {
             return Err(PaymentError::InvalidAmount);
+        }
+        if let Some(ref m) = memo {
+            if m.len() > MAX_MEMO_LEN {
+                return Err(PaymentError::InvalidMemo);
+            }
         }
         if order_ref.is_empty() || order_ref.len() > MAX_ORDER_REF_LEN { return Err(PaymentError::InvalidOrderRef); }
         let order_key = DataKey::Order(merchant.clone(), order_ref.clone());
@@ -1825,10 +1892,21 @@ impl PaymentProcessor {
             .ok_or(PaymentError::Overflow)?;
         let payment = Payment {
             id, payer: payer.clone(), merchant: merchant.clone(), settlement, asset: asset.clone(), amount, fee,
-            refunded: 0, order_ref: order_ref.clone(), category: category.clone(), loyalty_points,
+            refunded: 0, order_ref: order_ref.clone(), memo: memo.clone(), category: category.clone(), loyalty_points,
             status: PaymentStatus::Completed, created_at: env.ledger().timestamp(), chain_id: env.ledger().network_id(),
         };
         Self::save(env, &payment);
+        if let Some(ref m) = memo {
+            let memo_key = DataKey::MemoPayments(m.clone());
+            let mut memo_ids: Vec<u64> = env
+                .storage()
+                .persistent()
+                .get(&memo_key)
+                .unwrap_or_else(|| Vec::new(env));
+            memo_ids.push_back(id);
+            env.storage().persistent().set(&memo_key, &memo_ids);
+            extend_persistent(env, &memo_key);
+        }
         env.storage().persistent().set(&order_key, &id);
         extend_persistent(env, &order_key);
         let m_key = DataKey::MerchantPaymentCount(merchant.clone());
@@ -1871,6 +1949,7 @@ impl PaymentProcessor {
             amount,
             fee,
             order_ref,
+            memo,
             version: EVENT_SCHEMA_VERSION,
         }.publish(env);
         Self::invoke_merchant_callback(env, id, &merchant, payer, asset, amount);

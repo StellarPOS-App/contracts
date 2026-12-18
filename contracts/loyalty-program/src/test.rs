@@ -396,3 +396,31 @@ fn processor_written_by_the_old_version_is_still_honored() {
     s.client.remove_processor(&legacy);
     assert_eq!(s.client.processors(), soroban_sdk::vec![&s.env, new]);
 }
+
+#[test]
+fn tier_downgrade_prevented_across_all_boundaries() {
+    let s = setup();
+    let cases = [
+        (SILVER_THRESHOLD, Tier::Silver, GOLD_THRESHOLD - SILVER_THRESHOLD),
+        (GOLD_THRESHOLD, Tier::Gold, PLATINUM_THRESHOLD - GOLD_THRESHOLD),
+        (PLATINUM_THRESHOLD, Tier::Platinum, 0),
+    ];
+
+    for (threshold, expected_tier, expected_to_next) in cases {
+        let customer = Address::generate(&s.env);
+        let amount = (threshold as i128 / 10) * UNIT;
+        s.client.accrue(&s.processor, &s.merchant, &customer, &amount);
+
+        let before = s.client.get_account(&s.merchant, &customer);
+        assert_eq!(before.tier, expected_tier);
+        assert_eq!(before.lifetime, threshold);
+
+        // Redeem down to exactly 1 point below the tier threshold.
+        s.client.redeem(&s.merchant, &customer, &1);
+        let after = s.client.get_account(&s.merchant, &customer);
+        assert_eq!(after.points, threshold - 1);
+        assert_eq!(after.lifetime, threshold);
+        assert_eq!(after.tier, expected_tier);
+        assert_eq!(after.to_next_tier, expected_to_next);
+    }
+}

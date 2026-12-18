@@ -550,7 +550,7 @@ fn concurrent_escrows_for_same_merchant_do_not_interfere() {
     s.client.resolve(&e2, &2_500); // 25% to buyer2 (500), 75% to seller (1_500)
     s.client.release(&e4);
 
-    assert_eq!(s.client.get_escrow(&e1).status, EscrowStatus::Funded);
+    assert_eq!(s.client.get_escrow(&e1).status, EscrowStatus::PartiallyReleased);
     assert_eq!(s.client.get_escrow(&e1).remaining(), 600);
     assert_eq!(s.client.get_escrow(&e2).status, EscrowStatus::Resolved);
     assert_eq!(s.client.get_escrow(&e3).status, EscrowStatus::Refunded);
@@ -560,4 +560,37 @@ fn concurrent_escrows_for_same_merchant_do_not_interfere() {
     assert_eq!(s.token.balance(&buyer2), 3_500);
     assert_eq!(s.token.balance(&buyer3), 5_000);
     assert_eq!(s.token.balance(&s.client.address), 600);
+}
+
+#[test]
+fn partial_release_tracks_status_and_remaining_balance() {
+    let s = setup();
+    let id = open(&s, 1_000);
+    s.env
+        .ledger()
+        .with_mut(|l| l.timestamp += MIN_ESCROW_LOCK_PERIOD);
+
+    // Reject releasing more than remaining balance.
+    assert_eq!(
+        s.client.try_partial_release(&id, &1_001),
+        Err(Ok(EscrowError::InvalidAmount))
+    );
+
+    // First partial release transitions status to PartiallyReleased.
+    assert_eq!(s.client.partial_release(&id, &400), 600);
+    let escrow = s.client.get_escrow(&id);
+    assert_eq!(escrow.status, EscrowStatus::PartiallyReleased);
+    assert_eq!(escrow.remaining(), 600);
+
+    // Over-release against updated remaining balance fails.
+    assert_eq!(
+        s.client.try_partial_release(&id, &601),
+        Err(Ok(EscrowError::InvalidAmount))
+    );
+
+    // Final partial release closes escrow in Released status.
+    assert_eq!(s.client.partial_release(&id, &600), 0);
+    let closed = s.client.get_escrow(&id);
+    assert_eq!(closed.status, EscrowStatus::Released);
+    assert_eq!(closed.remaining(), 0);
 }

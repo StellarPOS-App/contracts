@@ -710,6 +710,38 @@ mod fee_invariants {
         }
     }
 
+    #[test]
+    fn payment_memo_stored_queried_and_validated() {
+        let s = setup(250);
+        let memo = Bytes::from_slice(&s.env, b"RECEIPT-2026-0001");
+        let id = s.pp.pay_with_memo(
+            &s.payer,
+            &s.merchant,
+            &s.asset,
+            &(25 * UNIT),
+            &String::from_str(&s.env, "MEMO-ORDER-1"),
+            &Some(memo.clone()),
+        );
+
+        let payment = s.pp.get_payment(&id);
+        assert_eq!(payment.memo, Some(memo.clone()));
+        assert_eq!(s.pp.payments_by_memo(&memo), vec![&s.env, id]);
+
+        // Memos longer than Stellar's 28-byte limit are rejected.
+        let too_long = Bytes::from_slice(&s.env, &[b'x'; 29]);
+        assert_eq!(
+            s.pp.try_pay_with_memo(
+                &s.payer,
+                &s.merchant,
+                &s.asset,
+                &(10 * UNIT),
+                &String::from_str(&s.env, "MEMO-ORDER-2"),
+                &Some(too_long),
+            ),
+            Err(Ok(PaymentError::InvalidMemo))
+        );
+    }
+
  main
  main
 }

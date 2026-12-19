@@ -414,6 +414,7 @@ fn suspend_and_reactivate_merchant_gates_operations_and_preserves_history() {
     );
 
     s.client.deregister(&s.owner);
+    assert!(!s.client.is_active_merchant(&s.owner));
     assert_eq!(
         s.client.try_reactivate_merchant(&s.owner),
         Err(Ok(RegistryError::InvalidStatusTransition))

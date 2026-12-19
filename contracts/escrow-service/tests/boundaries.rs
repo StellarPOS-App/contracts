@@ -115,6 +115,69 @@ fn arbitration_window_accepts_exactly_its_limits() {
 }
 
 #[test]
+fn max_amount_escrow() {
+    let release_at = START + 3 * DAY;
+    let arbitration_window = 2 * DAY;
+    let expires_at = START + 33 * DAY;
+
+    let w = world(i128::MAX - 1);
+    assert!(w
+        .escrow
+        .try_create(
+            &w.buyer,
+            &w.seller,
+            &w.arbiter,
+            &w.asset,
+            &(i128::MAX - 1),
+            &release_at,
+            &arbitration_window,
+            &expires_at,
+        )
+        .is_ok());
+    assert_eq!(
+        w.escrow.try_create_insured(
+            &w.buyer,
+            &w.seller,
+            &w.arbiter,
+            &w.asset,
+            &(i128::MAX - 1),
+            &release_at,
+            &arbitration_window,
+            &expires_at,
+        ),
+        Err(Ok(EscrowError::Overflow))
+    );
+
+    let w = world(i128::MAX);
+    assert!(w
+        .escrow
+        .try_create(
+            &w.buyer,
+            &w.seller,
+            &w.arbiter,
+            &w.asset,
+            &i128::MAX,
+            &release_at,
+            &arbitration_window,
+            &expires_at,
+        )
+        .is_ok());
+    assert_eq!(
+        w.escrow.try_create_insured(
+            &w.buyer,
+            &w.seller,
+            &w.arbiter,
+            &w.asset,
+            &i128::MAX,
+            &release_at,
+            &arbitration_window,
+            &expires_at,
+        ),
+        Err(Ok(EscrowError::Overflow))
+    );
+}
+
+#[test]
 fn ruling_is_allowed_up_to_the_deadline_and_default_waits_for_it() {
     let w = world(1_000);
     let id = w.escrow.create(

@@ -2,12 +2,35 @@ extern crate std;
 
 use super::*;
 use soroban_sdk::{
+    contract, contractimpl, contracttype,
     testutils::{Address as _, Ledger},
     token::StellarAssetClient,
-    Env,
+    Address, Env,
 };
 
 pub(crate) const DAY: u64 = 24 * 60 * 60;
+
+#[contracttype]
+enum RegistryKey {
+    Active,
+}
+
+#[contract]
+struct MerchantRegistryMock;
+
+#[contractimpl]
+impl MerchantRegistryMock {
+    pub fn init(env: Env, active: bool) {
+        env.storage().instance().set(&RegistryKey::Active, &active);
+    }
+
+    pub fn is_active_merchant(env: Env, _owner: Address) -> bool {
+        env.storage()
+            .instance()
+            .get(&RegistryKey::Active)
+            .unwrap_or(false)
+    }
+}
 
 pub(crate) struct Setup<'a> {
     pub env: Env,
@@ -68,6 +91,44 @@ fn create_moves_funds_into_escrow() {
     let e = s.client.get_escrow(&id);
     assert_eq!(e.status, EscrowStatus::Funded);
     assert_eq!(e.remaining(), 1_000);
+}
+
+#[test]
+fn create_checks_configured_merchant_registry() {
+    let s = setup();
+    let registry = s.env.register(MerchantRegistryMock, ());
+    MerchantRegistryMockClient::new(&s.env, &registry).init(&false);
+    s.client.set_registry(&registry);
+
+    let now = s.env.ledger().timestamp();
+    assert_eq!(
+        s.client.try_create(
+            &s.buyer,
+            &s.seller,
+            &s.arbiter,
+            &s.asset,
+            &1_000,
+            &(now + 3 * DAY),
+            &(2 * DAY),
+            &(now + 33 * DAY),
+        ),
+        Err(Ok(EscrowError::InactiveMerchant))
+    );
+
+    MerchantRegistryMockClient::new(&s.env, &registry).init(&true);
+    assert!(s
+        .client
+        .try_create(
+            &s.buyer,
+            &s.seller,
+            &s.arbiter,
+            &s.asset,
+            &1_000,
+            &(now + 3 * DAY),
+            &(2 * DAY),
+            &(now + 33 * DAY),
+        )
+        .is_ok());
 }
 
 #[test]

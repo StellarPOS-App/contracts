@@ -82,8 +82,8 @@ pub mod dispute;
 use dispute::DisputeReason;
 use shared::{bps_of, extend_instance, extend_persistent};
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
-    Env, Vec,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token,
+    Address, BytesN, Env, Vec,
 };
 
 pub const MAX_EVIDENCE: u32 = 10;
@@ -105,6 +105,13 @@ pub const INSURANCE_COVERAGE_BPS: u32 = 1_000;
 pub const MIN_ESCROW_DURATION: u64 = 60;
 /// Minimum lock period in seconds, derived from ledger close cadence.
 pub const MIN_ESCROW_LOCK_PERIOD_SECONDS: u64 = MIN_ESCROW_DURATION * LEDGER_CLOSE_SECONDS;
+
+/// The subset of the merchant registry used to validate escrow sellers.
+#[allow(dead_code)]
+#[contractclient(name = "MerchantRegistryClient")]
+pub trait MerchantRegistryInterface {
+    fn is_active_merchant(env: Env, owner: Address) -> bool;
+}
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -133,6 +140,8 @@ pub enum EscrowError {
     MerchantEscrowLimit = 21,
     /// Token allowance has expired and cannot complete the transfer.
     AllowanceExpired = 22,
+    /// The seller is not an active merchant in the configured registry.
+    InactiveMerchant = 23,
 }
 
 #[contracttype]
@@ -405,6 +414,13 @@ impl EscrowService {
             || arbiter == env.current_contract_address()
         {
             return Err(EscrowError::InvalidParties);
+        }
+        if let Some(registry) = env.storage().instance().get(&DataKey::Registry) {
+            if !MerchantRegistryClient::new(&env, &registry)
+                .is_active_merchant(&seller)
+            {
+                return Err(EscrowError::InactiveMerchant);
+            }
         }
         let now = env.ledger().timestamp();
         let arbitration_window = if arbitration_window == 0 {

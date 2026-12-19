@@ -446,6 +446,11 @@ impl MerchantRegistry {
         )
     }
 
+    /// Explicitly named query for consumers that validate merchant status.
+    pub fn is_active_merchant(env: Env, owner: Address) -> bool {
+        Self::is_active(env, owner)
+    }
+
     /// True when the merchant is active and lists `asset`.
     pub fn accepts(env: Env, owner: Address, asset: Address) -> bool {
         match Self::load(&env, &owner) {

@@ -1065,7 +1065,12 @@ impl EscrowService {
         Ok(())
     }
 
-    /// Moves funds out of the contract and records the new state.
+    /// Records the new state before moving funds out of the contract.
+    ///
+    /// Persisting the terminal/partial state first prevents a re-entrant token
+    /// callback from observing the escrow as still funded and releasing it a
+    /// second time. If a transfer fails, the Soroban invocation rolls back the
+    /// state change atomically.
     fn payout(
         env: &Env,
         escrow: &mut Escrow,
@@ -1083,12 +1088,6 @@ impl EscrowService {
             panic!("Insufficient token balance for payout");
         }
         
-        if to_seller > 0 {
-            token.transfer(&this, &escrow.seller, &to_seller);
-        }
-        if to_buyer > 0 {
-            token.transfer(&this, &escrow.buyer, &to_buyer);
-        }
         escrow.released += to_seller;
         escrow.refunded += to_buyer;
         escrow.status = status;
@@ -1097,6 +1096,13 @@ impl EscrowService {
             env.storage()
                 .persistent()
                 .remove(&DataKey::LockUntil(escrow.id));
+        }
+
+        if to_seller > 0 {
+            token.transfer(&this, &escrow.seller, &to_seller);
+        }
+        if to_buyer > 0 {
+            token.transfer(&this, &escrow.buyer, &to_buyer);
         }
         FundsReleased {
             id: escrow.id,

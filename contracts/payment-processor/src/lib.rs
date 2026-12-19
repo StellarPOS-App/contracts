@@ -193,6 +193,8 @@ pub enum PaymentError {
     DelegationNotFound = 31,
     DelegationExpired = 32,
     InvalidMemo = 33,
+    /// The recipient does not appear to have a trustline for the asset.
+    RecipientNoTrustline = 34,
 }
 
 #[contracttype]
@@ -693,7 +695,8 @@ impl PaymentProcessor {
     }
 
     /// Settles a sale. `order_ref` is the POS order number; it must be unique
-    /// per merchant. Returns the payment ID.
+    /// per merchant. Every recipient must have a trustline for `asset`.
+    /// Returns the payment ID.
     pub fn pay(
         env: Env,
         payer: Address,
@@ -2112,8 +2115,11 @@ impl PaymentProcessor {
             client.transfer(from, to, &amount);
             return Ok(());
         }
-        let expected = client
-            .balance(to)
+        let current_balance = client.balance(to);
+        if current_balance == 0 {
+            return Err(PaymentError::RecipientNoTrustline);
+        }
+        let expected = current_balance
             .checked_add(amount)
             .ok_or(PaymentError::Overflow)?;
         client.transfer(from, to, &amount);

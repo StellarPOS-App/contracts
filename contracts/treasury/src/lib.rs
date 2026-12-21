@@ -415,11 +415,11 @@ impl Treasury {
             .iter()
             .filter(|a| signers.contains(a))
             .count() as u32;
-        if valid < Self::threshold(env.clone()) {
+        if valid < Self::threshold_of(&env) {
             return Err(TreasuryError::NotEnoughApprovals);
         }
 
-        let frozen = Self::is_frozen(env.clone());
+        let frozen = Self::is_frozen_of(&env);
         // Fund movements keep the emergency brake as their first check, so a
         // frozen treasury always reports `Frozen`.
         if frozen && Self::moves_funds(&proposal.action) {
@@ -461,7 +461,7 @@ impl Treasury {
                     .ok_or(TreasuryError::NotSigner)?;
                 let mut next = signers.clone();
                 next.remove(idx);
-                if next.len() < Self::threshold(env.clone()) {
+                if next.len() < Self::threshold_of(&env) {
                     return Err(TreasuryError::InvalidThreshold);
                 }
                 env.storage().instance().set(&DataKey::Signers, &next);
@@ -477,7 +477,7 @@ impl Treasury {
                 env.storage().instance().set(&DataKey::Frozen, &false);
             }
             Action::ApproveVault(vault) => {
-                let mut vaults = Self::vaults(env.clone());
+                let mut vaults = Self::vaults_of(&env);
                 if !vaults.contains(&vault) {
                     if vaults.len() >= MAX_VAULTS {
                         return Err(TreasuryError::TooManyVaults);
@@ -487,7 +487,7 @@ impl Treasury {
                 }
             }
             Action::RevokeVault(vault) => {
-                let mut vaults = Self::vaults(env.clone());
+                let mut vaults = Self::vaults_of(&env);
                 let idx = vaults
                     .first_index_of(&vault)
                     .ok_or(TreasuryError::VaultNotApproved)?;
@@ -498,7 +498,7 @@ impl Treasury {
                 if frozen {
                     return Err(TreasuryError::Frozen);
                 }
-                if !Self::vaults(env.clone()).contains(&vault) {
+                if !Self::vaults_of(&env).contains(&vault) {
                     return Err(TreasuryError::VaultNotApproved);
                 }
                 let this = env.current_contract_address();
@@ -802,25 +802,37 @@ impl Treasury {
     }
 
     pub fn threshold(env: Env) -> u32 {
+        Self::threshold_of(&env)
+    }
+
+    pub fn is_frozen(env: Env) -> bool {
+        Self::is_frozen_of(&env)
+    }
+
+    /// Vaults approved for deposits.
+    pub fn vaults(env: Env) -> Vec<Address> {
+        Self::vaults_of(&env)
+    }
+
+    fn threshold_of(env: &Env) -> u32 {
         env.storage()
             .instance()
             .get(&DataKey::Threshold)
             .unwrap_or(0)
     }
 
-    pub fn is_frozen(env: Env) -> bool {
+    fn is_frozen_of(env: &Env) -> bool {
         env.storage()
             .instance()
             .get(&DataKey::Frozen)
             .unwrap_or(false)
     }
 
-    /// Vaults approved for deposits.
-    pub fn vaults(env: Env) -> Vec<Address> {
+    fn vaults_of(env: &Env) -> Vec<Address> {
         env.storage()
             .instance()
             .get(&DataKey::Vaults)
-            .unwrap_or_else(|| Vec::new(&env))
+            .unwrap_or_else(|| Vec::new(env))
     }
 
     /// Treasury's shares in a vault.

@@ -269,10 +269,13 @@ fn only_merchant_or_registered_processor_can_accrue() {
 }
 
 #[test]
-fn unenrolled_or_inactive_merchant_accrues_nothing() {
+fn unenrolled_merchant_is_rejected_but_inactive_merchant_accrues_nothing() {
     let s = setup();
     let other = Address::generate(&s.env);
-    assert_eq!(s.client.accrue(&other, &other, &s.customer, &UNIT), 0);
+    assert_eq!(
+        s.client.try_accrue(&other, &other, &s.customer, &UNIT),
+        Err(Ok(LoyaltyError::NotEnrolled))
+    );
 
     s.client.configure(&s.merchant, &10, &7, &false);
     assert_eq!(

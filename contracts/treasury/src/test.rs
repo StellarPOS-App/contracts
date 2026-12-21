@@ -333,6 +333,33 @@ fn fund_movements_wait_for_the_timelock() {
 }
 
 #[test]
+fn withdrawals_require_the_ledger_delay_even_when_timestamp_matures() {
+    let s = setup();
+    let to = Address::generate(&s.env);
+    let id = s.t.propose(
+        &s.a,
+        &Action::Withdraw(s.asset.clone(), to, 100),
+        &memo(&s.env),
+    );
+    s.t.approve(&s.b, &id);
+
+    // The timestamp timelock alone must not permit same-ledger execution.
+    s.env
+        .ledger()
+        .set_timestamp(FUND_MOVEMENT_TIMELOCK_SECS);
+    assert_eq!(
+        s.t.try_execute(&id),
+        Err(Ok(TreasuryError::TimelockNotElapsed))
+    );
+
+    // Both the ledger delay and timestamp timelock are required.
+    s.env
+        .ledger()
+        .set_sequence_number(MIN_WITHDRAWAL_DELAY);
+    s.t.execute(&id);
+}
+
+#[test]
 fn non_fund_actions_execute_without_waiting() {
     let s = setup();
     let id = s.t.propose(&s.a, &Action::Unfreeze, &memo(&s.env));

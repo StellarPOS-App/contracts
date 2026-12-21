@@ -67,6 +67,12 @@ pub const MAX_MEMO_LEN: u32 = 256;
 pub const FUND_MOVEMENT_TIMELOCK_SECS: u64 = 24 * 60 * 60;
 /// Max ledgers between a withdrawal request and its execution (~1 day).
 pub const MAX_EXECUTION_WINDOW: u32 = 17280;
+/// Minimum number of ledgers between a withdrawal request and execution.
+///
+/// This ledger-based delay complements the timestamp timelock. A caller must
+/// satisfy both checks, so advancing the timestamp alone cannot execute a
+/// withdrawal in the same ledger as its request.
+pub const MIN_WITHDRAWAL_DELAY: u32 = shared::DAY_IN_LEDGERS;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -394,6 +400,15 @@ impl Treasury {
         {
             return Err(TreasuryError::StaleExecution);
         }
+        if matches!(&proposal.action, Action::Withdraw(..))
+            && env
+                .ledger()
+                .sequence()
+                .saturating_sub(proposal.requested_at_ledger)
+                < MIN_WITHDRAWAL_DELAY
+        {
+            return Err(TreasuryError::TimelockNotElapsed);
+        }
         let signers = Self::signers(&env)?;
         let valid = proposal
             .approvals
@@ -564,6 +579,11 @@ impl Treasury {
             let proposal = Self::open_proposal(&env, id)?;
             if sequence.saturating_sub(proposal.requested_at_ledger) > MAX_EXECUTION_WINDOW {
                 return Err(TreasuryError::StaleExecution);
+            }
+            if matches!(&proposal.action, Action::Withdraw(..))
+                && sequence.saturating_sub(proposal.requested_at_ledger) < MIN_WITHDRAWAL_DELAY
+            {
+                return Err(TreasuryError::TimelockNotElapsed);
             }
             let valid = proposal
                 .approvals

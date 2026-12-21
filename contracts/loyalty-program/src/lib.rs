@@ -490,10 +490,10 @@ impl LoyaltyProgram {
             return Err(LoyaltyError::InvalidAmount);
         }
 
-        let program = match Self::program(&env, &merchant) {
-            Ok(p) if p.active => p,
-            _ => return Ok(0),
-        };
+        let program = Self::program(&env, &merchant)?;
+        if !program.active {
+            return Ok(0);
+        }
 
         let now = env.ledger().timestamp();
         let key = DataKey::Account(merchant.clone(), customer.clone());
